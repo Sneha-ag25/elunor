@@ -24,3 +24,10 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+.react-pdf__Page {
+  margin-bottom: 20px;
+}
+
+.react-pdf__Page canvas {
+  border-radius: 12px;
+}
