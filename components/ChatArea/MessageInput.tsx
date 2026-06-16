@@ -62,8 +62,9 @@ export default function MessageInput({
          const file = e.target.files?.[0];
 
          if (file && onPDFUpload) {
-         onPDFUpload(file);
-          }
+            console.log("FILE SELECTED:", file.name);
+            onPDFUpload(file);
+         }
         }}
         />
         <label
