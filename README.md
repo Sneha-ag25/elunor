@@ -2,7 +2,9 @@
 
 A Next.js web app for viewing PDFs side-by-side and asking questions about the active document using Groq.
 
-**Author:** Sneha Agarwal
+Author: Sneha Agarwal
+
+Live demo: https://elunor-opal.vercel.app
 
 ## Overview
 
