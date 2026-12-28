@@ -4,14 +4,13 @@ type PDFViewerProps = {
   pdfUrl: string;
 };
 
-export default function PDFViewer({
-  pdfUrl,
-}: PDFViewerProps) {
+export default function PDFViewer({ pdfUrl }: PDFViewerProps) {
   return (
-    <div className="h-full border-l border-zinc-800 p-2">
+    <div className="h-full w-full p-2">
       <iframe
         src={pdfUrl}
-        className="w-full h-screen"
+        title="PDF preview"
+        className="w-full h-full rounded-lg bg-zinc-900"
       />
     </div>
   );
