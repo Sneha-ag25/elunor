@@ -1,54 +1,99 @@
 # Elunor
 
-A Next.js web app for uploading PDF documents, previewing them side-by-side, and asking questions about the active document's text via Groq.
+A Next.js web app for viewing PDFs side-by-side and asking questions about the active document using Groq.
 
-## Features
+**Author:** Sneha Agarwal
 
-- **PDF upload & client-side text extraction**: Upload PDFs using the attachment icon (`📎`) in the message input. Text is extracted in the browser with `pdfjs-dist`.
-- **Multiple document switching**: Toggle the Documents list (`📚 N Documents`) to switch between PDFs uploaded during the current session. Selecting a document updates the preview, active document, and extracted text sent with your next question.
+## Overview
+
+Reading PDFs alongside an AI chat usually means switching between separate apps and copying text into prompts by hand. Elunor brings PDF viewing, client-side text extraction, and Q&A into one split-screen workspace so you can upload PDFs for the current session, preview them next to the chat, switch between them, and ask questions about whichever document is active.
+
+## Key Features
+
+- **PDF upload & client-side text extraction**: Upload PDF files (`application/pdf`) using the attachment icon (`📎`) in the message input. Text is extracted page-by-page in the browser with `pdfjs-dist`.
+- **Session document list & switching**: Toggle the Documents list (`📚 N Documents`) to switch between PDFs uploaded during the current session. Selecting a document updates the PDF preview, the active document, and the extracted text sent with your next question.
 - **Side-by-side PDF preview**: Clicking a document in the Documents list (or a file attachment card in the chat) opens the PDF in an embedded `<iframe>` viewer next to the chat.
-- **AI Q&A via Groq**: Send questions (Enter or send button; Shift+Enter for a newline) to `POST /api/chat`, which forwards the question and the active PDF's extracted text to Groq's `openai/gpt-oss-120b` model.
+- **AI Q&A via Groq**: Send questions with Enter or the `↑` button (`Shift+Enter` inserts a newline). Requests go to `POST /api/chat`, which forwards the question and the active PDF's extracted text to Groq's `openai/gpt-oss-120b` model and displays a `Thinking...` indicator while waiting for the reply.
+
+## How It Works
+
+```text
+PDF upload → Browser text extraction (pdfjs-dist) → POST /api/chat → Groq (openai/gpt-oss-120b) → Answer
+```
+
+1. **PDF upload**: Selecting a file in `components/ChatArea/MessageInput.tsx` triggers `handlePDFUpload` in `components/ChatArea/ChatArea.tsx`, creates an object URL with `URL.createObjectURL(file)`, adds a file card to the chat, and saves the document in React state.
+2. **Text extraction**: `extractTextFromPDF` in `lib/pdf.ts` uses `pdfjs-dist` in the browser to read each page and join its text items into a single string (`pdfText`).
+3. **API route**: Submitting a question sends a `POST /api/chat` request with `{ message, pdfText }` to `app/api/chat/route.ts`.
+4. **Groq**: The route handler reads `process.env.GROQ_API_KEY` via `groq-sdk` and calls `groq.chat.completions.create` using `openai/gpt-oss-120b`, passing `PDF CONTENT` and `QUESTION` in a single user message.
+5. **Answer**: The route returns `{ reply }` (or `{ error }` with HTTP `500` on failure), and `ChatArea` renders the reply as a message bubble in the chat.
 
 ## Tech Stack
 
-- **Framework**: Next.js 16 (App Router), React 19, TypeScript
-- **Styling**: Tailwind CSS v4
-- **LLM API**: `groq-sdk` (`openai/gpt-oss-120b`)
-- **PDF parsing**: `pdfjs-dist` (client-side text extraction)
+- **Framework**: Next.js `16.2.6` (App Router), React `19.2.4`, TypeScript (`^5`)
+- **Styling**: Tailwind CSS `^4` (`@tailwindcss/postcss`)
+- **LLM API**: `groq-sdk` (`^1.2.1`) with model `openai/gpt-oss-120b`
+- **PDF text extraction**: `pdfjs-dist` (`^6.0.227`)
 - **PDF display**: Browser `<iframe>` with `URL.createObjectURL`
+- **Linting**: ESLint `^9` (`eslint-config-next` `16.2.6`)
 
-> Note: `@google/genai`, `openai`, and `react-pdf` are listed in `package.json` but are not currently used in the app.
+> Note: `@google/genai`, `openai`, and `react-pdf` are listed in `package.json` but are not currently imported or used in the app.
 
-## Setup
+## Project Structure
+
+```text
+app/
+  api/chat/route.ts          # POST /api/chat handler calling Groq (openai/gpt-oss-120b)
+  globals.css                # Global styles
+  layout.tsx                 # Root layout and Geist font setup
+  page.tsx                   # Top-level state (pdfText, pdfUrl, showPdf, documents, activeDocument)
+components/
+  ChatArea/
+    ChatArea.tsx             # Upload handling, document switcher, chat messages, API calls
+    FileAttachment.tsx       # File card rendered inside the chat
+    MessageBubble.tsx        # User and AI message bubbles
+    MessageInput.tsx         # Textarea, PDF upload input (📎), and send button (↑)
+    WelcomeScreen.tsx        # Initial empty-chat screen
+  PDFViewer.tsx              # Side-by-side <iframe> PDF preview
+  Sidebar.tsx                # Minimal sidebar displaying the Elunor title
+lib/
+  pdf.ts                     # Client-side PDF text extraction using pdfjs-dist
+types/
+  Document.ts                # Document type ({ id, name, url, text })
+public/                      # Static assets (includes pdf.worker files not currently referenced by lib/pdf.ts)
+```
+
+## Quickstart
 
 ### Prerequisites
 
 - Node.js and npm
-- A [Groq API key](https://console.groq.com/)
+- A Groq API key
 
-### Local Development
+> `.env*` files are ignored by `.gitignore` — never commit API keys.
 
-1. Install dependencies:
+### Windows (PowerShell)
 
-   ```bash
-   npm install
-   ```
+```powershell
+git clone https://github.com/Sneha-ag25/elunor.git
+cd elunor
+npm install
+Set-Content -Path .env.local -Value "GROQ_API_KEY=your_groq_api_key_here"
+npm run dev
+```
 
-2. Create a `.env.local` file in the project root with your Groq API key:
+If PowerShell blocks `npm.ps1` due to script execution policy, use `npm.cmd install` and `npm.cmd run dev` instead.
 
-   ```env
-   GROQ_API_KEY=your_groq_api_key_here
-   ```
+### macOS / Linux
 
-   `.env*` files are ignored by Git — never commit API keys.
+```bash
+git clone https://github.com/Sneha-ag25/elunor.git
+cd elunor
+npm install
+printf 'GROQ_API_KEY=your_groq_api_key_here\n' > .env.local
+npm run dev
+```
 
-3. Start the development server:
-
-   ```bash
-   npm run dev
-   ```
-
-4. Open [http://localhost:3000](http://localhost:3000) in your browser.
+Open `http://localhost:3000` in your browser.
 
 ### Scripts
 
@@ -56,6 +101,21 @@ A Next.js web app for uploading PDF documents, previewing them side-by-side, and
 - `npm run build` — Create a production build
 - `npm start` — Run the production server
 - `npm run lint` — Run ESLint
+
+## How to Try It
+
+1. Start the dev server and open `http://localhost:3000`.
+2. Click the attachment icon (`📎`) in the message input and select a text-based PDF.
+3. Wait briefly for extraction to complete (you can confirm in browser DevTools via the `Extracted text length:` log from `lib/pdf.ts`).
+4. Ask a question about the PDF and press Enter or click `↑`. The chat shows `Thinking...` and then displays the reply from Groq.
+5. Upload a second PDF using `📎`, then click `📚 2 Documents` in the top-right and select the first PDF. Both the side-by-side preview and the text sent with your next question switch back to the first PDF.
+
+## AI and Privacy
+
+- PDF files are read in the browser: `URL.createObjectURL` powers the local `<iframe>` preview and `pdfjs-dist` extracts the text client-side. The app does not store uploaded PDF files in a server directory or database.
+- When you send a question, the extracted text of the active PDF (`pdfText`) and your message are sent from the browser to the app's API route (`POST /api/chat`), which forwards them to Groq's API (`openai/gpt-oss-120b`) using the server's `GROQ_API_KEY`.
+- `lib/pdf.ts` loads the PDF.js worker script from `unpkg.com` at runtime.
+- Avoid uploading confidential or sensitive PDFs unless you are comfortable with their extracted text being sent to Groq.
 
 ## Limitations
 
