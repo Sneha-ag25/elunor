@@ -136,6 +136,7 @@ setMessages((prev) => [
         key={doc.id}
         onClick={() => {
           setPdfUrl(doc.url);
+          setPdfText(doc.text);
           setShowPdf(true);
           setActiveDocument(doc);
         }}
