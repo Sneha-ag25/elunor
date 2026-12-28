@@ -6,60 +6,64 @@ A Next.js web app for viewing PDFs side-by-side and asking questions about the a
 
 ## Overview
 
-Reading PDFs alongside an AI chat usually means switching between separate apps and copying text into prompts by hand. Elunor brings PDF viewing, client-side text extraction, and Q&A into one split-screen workspace so you can upload PDFs for the current session, preview them next to the chat, switch between them, and ask questions about whichever document is active.
+Reading PDFs alongside an AI chat usually means switching between separate apps and copying text into prompts by hand. Elunor brings PDF viewing, local client-side text extraction, and Q&A into one split-screen workspace so you can upload PDFs for the current session, preview them next to the chat, switch between them, and ask questions about whichever document is active.
 
-## Key Features
+## What Works Right Now (Stage 1: Reliability)
 
-- **PDF upload & client-side text extraction**: Upload PDF files (`application/pdf`) using the attachment icon (`📎`) in the message input. Text is extracted page-by-page in the browser with `pdfjs-dist`.
-- **Session document list & switching**: Toggle the Documents list (`📚 N Documents`) to switch between PDFs uploaded during the current session. Selecting a document updates the PDF preview, the active document, and the extracted text sent with your next question.
-- **Side-by-side PDF preview**: Clicking a document in the Documents list (or a file attachment card in the chat) opens the PDF in an embedded `<iframe>` viewer next to the chat.
-- **AI Q&A via Groq**: Send questions with Enter or the `↑` button (`Shift+Enter` inserts a newline). Requests go to `POST /api/chat`, which forwards the question and the active PDF's extracted text to Groq's `openai/gpt-oss-120b` model and displays a `Thinking...` indicator while waiting for the reply.
+- **Local PDF.js text extraction**: Upload PDF files (`application/pdf`) using the attachment icon (`📎`) in the message input. Text is extracted page-by-page in the browser using `pdfjs-dist` and a locally served worker (`/pdf.worker.min.mjs`), so extraction works without calling an external CDN.
+- **Processing, ready, and failed states**: Uploaded documents display clear `Processing…`, `Ready · Np`, or `Failed` states in both the chat card and the Documents menu. Send is disabled while text is extracting or when the active PDF failed to extract (with a **Clear** button to dismiss a failed file).
+- **Empty-text / scanned PDF detection**: PDFs with no selectable text (such as scanned or image-only PDFs), password-protected PDFs, invalid PDFs, and oversized files (`> 20 MB`) show clear error messages instead of silently sending empty text.
+- **Document switching & preview**: Clicking a document in the Documents dropdown (`📚 N Documents`) or clicking its file attachment card in the chat activates that exact document and opens it in the side-by-side `<iframe>` PDF preview. The active document is highlighted in the dropdown.
+- **AI Q&A via Groq (`openai/gpt-oss-120b`)**: Send questions with Enter or the `↑` button (`Shift+Enter` inserts a newline). Requests go to `POST /api/chat`, which forwards the question and the active PDF's extracted text inside a structured prompt with system instructions to Groq using the model configured in `lib/config.ts`.
+- **Helpful API error handling**: Clear, actionable error messages are returned and displayed in the chat for missing or invalid `GROQ_API_KEY`, rate limits (HTTP `429`), oversized requests/documents (HTTP `413`), invalid requests (`400`), and network errors.
+- **Request limits**: Enforces single-request limits in `lib/config.ts` (`20 MB` max PDF file size, `24,000` max extracted text characters, `4,000` max message characters, `128 KB` max API body size).
+- **Clean dependency footprint**: Unused packages (`@google/genai`, `openai`, `react-pdf`) have been removed, and `next`, `eslint-config-next`, and `pdfjs-dist` are updated with `0` reported `npm audit` vulnerabilities.
 
 ## How It Works
 
 ```text
-PDF upload → Browser text extraction (pdfjs-dist) → POST /api/chat → Groq (openai/gpt-oss-120b) → Answer
+PDF upload → Local browser extraction (pdfjs-dist + /pdf.worker.min.mjs) → POST /api/chat → Groq (openai/gpt-oss-120b) → Answer
 ```
 
-1. **PDF upload**: Selecting a file in `components/ChatArea/MessageInput.tsx` triggers `handlePDFUpload` in `components/ChatArea/ChatArea.tsx`, creates an object URL with `URL.createObjectURL(file)`, adds a file card to the chat, and saves the document in React state.
-2. **Text extraction**: `extractTextFromPDF` in `lib/pdf.ts` uses `pdfjs-dist` in the browser to read each page and join its text items into a single string (`pdfText`).
-3. **API route**: Submitting a question sends a `POST /api/chat` request with `{ message, pdfText }` to `app/api/chat/route.ts`.
-4. **Groq**: The route handler reads `process.env.GROQ_API_KEY` via `groq-sdk` and calls `groq.chat.completions.create` using `openai/gpt-oss-120b`, passing `PDF CONTENT` and `QUESTION` in a single user message.
-5. **Answer**: The route returns `{ reply }` (or `{ error }` with HTTP `500` on failure), and `ChatArea` renders the reply as a message bubble in the chat.
+1. **PDF upload**: Selecting a file in `components/ChatArea/MessageInput.tsx` triggers `handlePDFUpload` in `components/ChatArea/ChatArea.tsx`, resets the file input (so the same file can be re-uploaded), creates an object URL, opens the PDF preview, and sets the document status to `processing`.
+2. **Text extraction**: `extractTextFromPDF` in `lib/pdf.ts` uses `pdfjs-dist` with the local worker `/pdf.worker.min.mjs` to extract text from every page, validates that selectable text exists, and releases PDF resources in a `finally` block.
+3. **API route**: Submitting a question sends `POST /api/chat` with `{ message, pdfText, documentName }` to `app/api/chat/route.ts`. The route validates `GROQ_API_KEY`, body size, message length, and text length before calling Groq.
+4. **Groq**: The route calls `groq.chat.completions.create` using `APP_CONFIG.aiModel` (`openai/gpt-oss-120b`) with a system prompt tailored to whether readable PDF text is attached.
+5. **Answer or error**: Returns `{ reply }` or `{ error }` with an appropriate HTTP status code (`400`, `401`, `413`, `429`, `502`, `503`, `500`), rendered directly in the chat.
 
 ## Tech Stack
 
-- **Framework**: Next.js `16.2.6` (App Router), React `19.2.4`, TypeScript (`^5`)
+- **Framework**: Next.js `^16.5.3` (App Router), React `19.2.4`, TypeScript (`^5`)
 - **Styling**: Tailwind CSS `^4` (`@tailwindcss/postcss`)
-- **LLM API**: `groq-sdk` (`^1.2.1`) with model `openai/gpt-oss-120b`
-- **PDF text extraction**: `pdfjs-dist` (`^6.0.227`)
+- **LLM API**: `groq-sdk` (`^1.2.1`) with model `openai/gpt-oss-120b` (configured in `lib/config.ts`)
+- **PDF text extraction**: `pdfjs-dist` (`^6.5.438`) with local worker `public/pdf.worker.min.mjs`
 - **PDF display**: Browser `<iframe>` with `URL.createObjectURL`
-- **Linting**: ESLint `^9` (`eslint-config-next` `16.2.6`)
-
-> Note: `@google/genai`, `openai`, and `react-pdf` are listed in `package.json` but are not currently imported or used in the app.
+- **Linting**: ESLint `^9` (`eslint-config-next` `^16.5.3`)
 
 ## Project Structure
 
 ```text
 app/
-  api/chat/route.ts          # POST /api/chat handler calling Groq (openai/gpt-oss-120b)
+  api/chat/route.ts          # POST /api/chat handler calling Groq with validation & friendly errors
   globals.css                # Global styles
-  layout.tsx                 # Root layout and Geist font setup
-  page.tsx                   # Top-level state (pdfText, pdfUrl, showPdf, documents, activeDocument)
+  layout.tsx                 # Root layout, Geist fonts, and metadata
+  page.tsx                   # Top-level state and object URL cleanup
 components/
   ChatArea/
-    ChatArea.tsx             # Upload handling, document switcher, chat messages, API calls
-    FileAttachment.tsx       # File card rendered inside the chat
-    MessageBubble.tsx        # User and AI message bubbles
-    MessageInput.tsx         # Textarea, PDF upload input (📎), and send button (↑)
+    ChatArea.tsx             # Upload handling, processing states, switcher, chat messages, API calls
+    FileAttachment.tsx       # File card with processing/ready/failed status badges
+    MessageBubble.tsx        # User, AI, and error message bubbles
+    MessageInput.tsx         # Textarea, PDF upload input (📎), disabled states, send button (↑)
     WelcomeScreen.tsx        # Initial empty-chat screen
   PDFViewer.tsx              # Side-by-side <iframe> PDF preview
   Sidebar.tsx                # Minimal sidebar displaying the Elunor title
 lib/
-  pdf.ts                     # Client-side PDF text extraction using pdfjs-dist
+  config.ts                  # Single config place (AI model, worker path, size limits)
+  pdf.ts                     # Client-side PDF text extraction and error classification
 types/
-  Document.ts                # Document type ({ id, name, url, text })
-public/                      # Static assets (includes pdf.worker files not currently referenced by lib/pdf.ts)
+  Document.ts                # Document and DocumentStatus types
+public/
+  pdf.worker.min.mjs         # Local PDF.js worker matching installed pdfjs-dist version
 ```
 
 ## Quickstart
@@ -99,32 +103,23 @@ Open `http://localhost:3000` in your browser.
 
 - `npm run dev` — Start the Next.js development server
 - `npm run build` — Create a production build
-- `npm start` — Run the production server
+- `npm run start` — Run the production server
 - `npm run lint` — Run ESLint
 
-## How to Try It
-
-1. Start the dev server and open `http://localhost:3000`.
-2. Click the attachment icon (`📎`) in the message input and select a text-based PDF.
-3. Wait briefly for extraction to complete (you can confirm in browser DevTools via the `Extracted text length:` log from `lib/pdf.ts`).
-4. Ask a question about the PDF and press Enter or click `↑`. The chat shows `Thinking...` and then displays the reply from Groq.
-5. Upload a second PDF using `📎`, then click `📚 2 Documents` in the top-right and select the first PDF. Both the side-by-side preview and the text sent with your next question switch back to the first PDF.
+> Note: After upgrading `pdfjs-dist`, copy `node_modules/pdfjs-dist/build/pdf.worker.min.mjs` to `public/pdf.worker.min.mjs` so the local worker version matches.
 
 ## AI and Privacy
 
-- PDF files are read in the browser: `URL.createObjectURL` powers the local `<iframe>` preview and `pdfjs-dist` extracts the text client-side. The app does not store uploaded PDF files in a server directory or database.
-- When you send a question, the extracted text of the active PDF (`pdfText`) and your message are sent from the browser to the app's API route (`POST /api/chat`), which forwards them to Groq's API (`openai/gpt-oss-120b`) using the server's `GROQ_API_KEY`.
-- `lib/pdf.ts` loads the PDF.js worker script from `unpkg.com` at runtime.
+- PDF files stay in the browser: `URL.createObjectURL` powers the local `<iframe>` preview and `pdfjs-dist` extracts text client-side using the local `/pdf.worker.min.mjs` worker.
+- When you send a question, the extracted text of the active PDF (`pdfText`), document name, and your message are sent to `POST /api/chat`, which forwards them to Groq's API (`openai/gpt-oss-120b`) using the server-side `GROQ_API_KEY`.
 - Avoid uploading confidential or sensitive PDFs unless you are comfortable with their extracted text being sent to Groq.
 
-## Limitations
+## Current Limitations
 
-- **No persistence or auth**: Uploaded documents, extracted text, and chat messages live only in client-side React state and are cleared on page refresh. There is no database, login, saved chat history, or multi-chat management.
-- **Single-turn context**: `POST /api/chat` only sends the current message and the active PDF's text. Previous messages in the chat are not included as conversation history.
-- **One active document at a time**: Only the currently active PDF's extracted text is sent to the model; querying across multiple PDFs simultaneously is not supported.
-- **No chunking or RAG**: The entire extracted text of the active PDF is placed directly into the prompt, so very large PDFs may hit model token limits.
-- **Text-based PDFs only**: No OCR is performed, so scanned or image-only PDFs will produce little or no extracted text.
-- **External PDF.js worker**: `lib/pdf.ts` loads the worker script from `unpkg.com`, so PDF text extraction requires network access.
-- **Attachment card click behavior**: Clicking an older file attachment card inside the chat opens the preview panel for whatever `pdfUrl` is currently active; use the Documents dropdown (`📚 N Documents`) to switch between uploaded PDFs.
+- **No persistence or auth yet**: Documents and chats live in React state and clear on refresh (IndexedDB saving is planned for Stage 4).
+- **No chunking or RAG yet**: The active PDF's text is sent in one request up to `24,000` characters (page-by-page chunking, keyword retrieval, citations, and notes-only mode are planned for Stage 3).
+- **Single-turn context**: Previous chat messages are not yet sent as conversation history (planned for Stage 3).
+- **Basic UI layout**: Resizable divider, collapsible document sidebar, markdown/formula rendering, and study tools are planned for Stages 2 and 4.
+- **Text-based PDFs only**: No OCR is performed for scanned or image-only PDFs.
+- **No public deployment rate limiting**: Before deploying publicly, add per-user/IP rate limiting alongside the existing request size limits.
 - **No automated tests**: No test runner or test suite is currently configured.
-- **Minimal error handling & UI state**: API/extraction issues are mostly logged to the console, the Documents list does not highlight the active document, object URLs are not revoked until unload, and the file input is not reset after selection (so re-selecting the exact same file back-to-back will not re-trigger `onChange`).
